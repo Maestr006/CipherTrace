@@ -1,28 +1,61 @@
-# 🛡️ cipherTrace — Real-Time Cyber Attack Detection
+# 🛡️ CipherTrace — Real-Time Cyber Attack Detection
 
-An AI-powered cybersecurity pipeline that detects network anomalies and classifies attack types in real time using a hybrid Isolation Forest + LSTM Autoencoder approach, with a live Streamlit dashboard.
+An AI-powered cybersecurity pipeline that detects network anomalies and classifies attack types in real time using a hybrid **Isolation Forest + LSTM Autoencoder** approach, enriched with a **RAG system** backed by the MITRE ATT&CK knowledge base — with a live Streamlit dashboard and a local LLM (Mistral/TinyLlama via Ollama) for SOC-style threat reporting.
 
 ---
 
 ## 📁 Project Structure
 
 ```
-cipherTrace/
+CipherTrace/
 ├── data/
-│   ├── live_features.csv          # Real-time input feed (300 rows, 24 features)
-│   └── training_features.csv      # Training data (normal traffic only recommended)
+│   ├── advanced_system_logs.csv           # Raw telemetry collected by collector.py
+│   ├── attack_chunks.json                 # Chunked MITRE ATT&CK techniques (from generateChunks.js)
+│   ├── attack_index.faiss                 # FAISS vector index (JS/faiss-node)
+│   ├── attack_metadata.json               # Metadata for FAISS index entries
+│   ├── cyber_training_v3.csv              # Training dataset (all 8 attack types)
+│   ├── enterprise-attack-17.1.json        # MITRE ATT&CK enterprise knowledge base
+│   ├── live_features.csv                  # Real-time feature feed (24 features, written by feature_engine.py)
+│   ├── semantic_attack_index.faiss        # FAISS semantic index (Python/faiss)
+│   ├── semantic_documents.json            # Documents for semantic RAG retrieval
+│   ├── semantic_metadata.json             # Metadata for semantic index entries
+│   └── training_features.csv             # Normal traffic baseline for scaler fitting
 │
 ├── detector/
-│   ├── detection_engine.py        # Main detection loop
-│   ├── dashboard.py               # Streamlit live dashboard
-│   ├── isolation_forest.pkl       # Trained Isolation Forest model
-│   ├── lstm_weights.weights.h5    # LSTM Autoencoder weights
-│   ├── scaler.pkl                 # Fitted StandardScaler
-│   ├── lstm_threshold.txt         # Fixed anomaly threshold (auto-generated)
-│   └── predictions.csv            # Output written every cycle (auto-generated)
+│   ├── collector.py                       # Live system telemetry collector (network, process, DNS, file, Windows events)
+│   ├── dashboard.py                       # Streamlit live dashboard
+│   ├── detection_engine.py                # Main detection loop (Isolation Forest + LSTM + attack classifier)
+│   ├── feature_engine.py                  # Aggregates raw telemetry into 24 ML features
+│   ├── isolation_forest.pkl               # Trained Isolation Forest model
+│   ├── latest_prediction.txt              # Latest attack classification (read by RAG server)
+│   ├── lstm_threshold.txt                 # 99th percentile MSE threshold (auto-generated)
+│   ├── lstm_weights.weights.h5            # LSTM Autoencoder weights
+│   ├── predictions.csv                    # Full detection output per cycle
+│   └── scaler.pkl                         # Fitted StandardScaler
 │
-├── colab/
-│   └── train_lstm_colab.py        # LSTM training script (run in Google Colab)
+├── python/
+│   ├── build_faiss.py                     # Builds semantic FAISS index from attack_chunks.json
+│   └── search_faiss.py                    # Queries semantic FAISS index (called by vectorSearch.js)
+│
+├── rag-system/                            # Node.js RAG + API backend
+│   ├── api/
+│   │   ├── generateResponse.js            # Builds prompt + calls Ollama (Mistral) for SOC report
+│   │   ├── runDetectionSearch.js          # Reads latest_prediction.txt from detector
+│   │   ├── runFullPipeline.js             # CLI pipeline: detect → retrieve → generate
+│   │   ├── server.js                      # Express API server (POST /analyze → full RAG pipeline)
+│   │   └── vectorSearch.js               # Calls search_faiss.py via child_process
+│   ├── ingest/
+│   │   ├── generateChunks.js              # Parses enterprise-attack JSON → attack_chunks.json
+│   │   └── loadAttack.js                  # Loads and inspects MITRE ATT&CK data
+│   ├── mapper/
+│   │   ├── attackMap.js                   # Maps attack types to MITRE ATT&CK IDs + severity
+│   │   └── mapAttack.ts                   # TypeScript version of attack mapper
+│   ├── prompts/                           # Prompt templates
+│   ├── vector-db/
+│   │   ├── searchAttack.js                # Searches FAISS index via faiss-node + @xenova/transformers
+│   │   └── storeEmbeddings.js             # Embeds attack chunks and stores into FAISS index
+│   ├── package.json
+│   └── package-lock.json
 │
 ├── .gitignore
 ├── requirements.txt
@@ -34,22 +67,49 @@ cipherTrace/
 ## ⚙️ How It Works
 
 ```
-live_features.csv
-       │
-       ▼
-  StandardScaler (normalize)
-       │
-       ├──► Isolation Forest ──► anomaly flag (1/0)
-       │
-       └──► LSTM Autoencoder ──► reconstruction MSE ──► anomaly flag (1/0)
-                                                               │
-                                              AND logic (both must agree)
-                                                               │
-                                                    classify_attack()
-                                                               │
-                                                    predictions.csv
-                                                               │
-                                                    dashboard.py (Streamlit)
+collector.py  ──►  advanced_system_logs.csv
+                            │
+                            ▼
+                   feature_engine.py
+                   (aggregate → 24 features)
+                            │
+                            ▼
+                    live_features.csv
+                            │
+                            ▼
+              detection_engine.py
+                            │
+              ┌─────────────┴──────────────┐
+              ▼                            ▼
+    Isolation Forest              LSTM Autoencoder
+    (outlier flag)               (MSE reconstruction error)
+              │                            │
+              └─────────── AND ────────────┘
+                            │
+                   classify_attack()
+                  (rule-based classifier)
+                            │
+              ┌─────────────┴──────────────┐
+              ▼                            ▼
+       predictions.csv          latest_prediction.txt
+                                           │
+                                           ▼
+                                  rag-system/api/server.js
+                                  POST /analyze
+                                           │
+                              ┌────────────┴────────────┐
+                              ▼                         ▼
+                    vectorSearch.js            retrievedDocs
+                  (calls search_faiss.py)    (MITRE ATT&CK)
+                              │                         │
+                              └────────────┬────────────┘
+                                           ▼
+                                  generateResponse.js
+                                  Ollama (Mistral/TinyLlama)
+                                           │
+                                           ▼
+                                  dashboard.py
+                                  (Streamlit UI + AI SOC Report)
 ```
 
 ### Attack Types Detected
@@ -71,80 +131,84 @@ live_features.csv
 
 ### 1. Clone the repository
 ```bash
-git clone https://github.com/Maestr006/cipherTrace.git
-cd cipherTrace
+git clone https://github.com/Maestr006/CipherTrace.git
+cd CipherTrace
 ```
 
-### 2. Install dependencies
+### 2. Install Python dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
-### 3. Train the LSTM model (Google Colab recommended)
-
-Open `colab/train_lstm_colab.py` in Google Colab:
-- Runtime → Change runtime type → **T4 GPU**
-- Run all cells
-- Upload `dataset.csv` when prompted
-- Download the 3 output files and place them in `/detector/`:
-
-| File | Destination |
-|---|---|
-| `scaler.pkl` | `detector/scaler.pkl` |
-| `lstm_weights.weights.h5` | `detector/lstm_weights.weights.h5` |
-| `lstm_threshold.txt` | `detector/lstm_threshold.txt` |
-
-> The Isolation Forest (`isolation_forest.pkl`) must be trained separately and placed in `/detector/`.
-
-### 4. Prepare your live data
-
-Place your real-time feature CSV at `data/live_features.csv`.
-It must contain these 24 columns (plus a `timestamp` column):
-
-> 📝 **Note:** The `live_features.csv` included in this repo is an artificially generated baseline that mimics real system telemetry ranges. It was used to calibrate the scaler and blend into the LSTM training data since sustained collection from `collector.py` requires significant system resources. For production use, replace it with a real baseline collected from your own machine.
-
+### 3. Install Node.js dependencies
+```bash
+cd rag-system
+npm install
 ```
-failed_login_count, successful_login_count, process_creation_events,
-login_attempt_rate, connection_attempts, unique_ip_count,
-external_connection_rate, bytes_sent_avg, bytes_received_avg,
-traffic_spike_ratio, request_uniformity, new_process_count,
-cpu_usage_spike, memory_usage_spike, unique_process_count,
-file_access_count, sensitive_access_flag, dns_query_count,
-time_gap_between_events, activity_volume, activity_pattern_score,
-activity_time_deviation, session_duration, suspicious_domain_ratio
+
+### 4. Install and start Ollama
+Download from https://ollama.com and pull the model:
+```bash
+ollama pull mistral
+# or for lower RAM usage:
+ollama pull tinyllama
 ```
+
+> All models, datasets, and pre-built FAISS indexes are already included in the repository. No retraining or index rebuilding needed.
 
 ---
 
 ## ▶️ Running the Pipeline
 
-Open **two separate terminals**:
+Open **five separate terminals**:
 
-**Terminal 1 — Detection Engine:**
+**Terminal 1 — Telemetry Collector:**
+```bash
+cd detector
+python collector.py
+```
+
+**Terminal 2 — Feature Engine:**
+```bash
+cd detector
+python feature_engine.py
+```
+
+**Terminal 3 — Detection Engine:**
 ```bash
 cd detector
 python detection_engine.py
 ```
 
-**Terminal 2 — Live Dashboard:**
+**Terminal 4 — RAG API Server:**
+```bash
+cd rag-system/api
+node server.js
+```
+
+**Terminal 5 — Live Dashboard:**
 ```bash
 cd detector
 streamlit run dashboard.py
 ```
 
 Dashboard opens at: **http://localhost:8501**
+RAG API runs at: **http://localhost:5000**
+
+> Terminals 1 and 2 can be skipped if `live_features.csv` is already populated.
 
 ---
 
 ## 📊 Dashboard Features
 
 - 🔴 **Alert banner** — severity-aware warning when an attack is detected
-- 📈 **Anomaly timeline** — flagged rows over time colored by attack type
+- 📈 **Anomaly timeline** — flagged rows over time coloured by attack type
 - 📉 **MSE chart** — LSTM reconstruction error over time
 - 🍩 **Attack distribution** — donut chart of attack type breakdown
 - 📊 **Model agreement** — where Isolation Forest and LSTM agree/disagree
 - 🗃️ **Detections table** — last 50 anomaly rows with key features
-- ⏱️ **Auto-refresh** — syncs every 10 seconds with the engine
+- 🤖 **AI SOC Report** — click "Generate AI Report" to query MITRE ATT&CK + get LLM threat analysis
+- ⏱️ **Auto-refresh** — syncs every 10 seconds with the detection engine
 
 ---
 
@@ -155,23 +219,36 @@ Dashboard opens at: **http://localhost:8501**
 | Isolation Forest | Statistical outlier detection | Ensemble of isolation trees |
 | LSTM Autoencoder | Temporal anomaly detection | Encoder-decoder sequence model |
 | Hybrid (AND) | Final decision | Both models must agree to flag |
-
-> 📝 **Note on training data:** The LSTM Autoencoder and StandardScaler were trained on a synthetic dataset calibrated to match real system telemetry feature ranges, blended with an artificially generated `live_features.csv` as the normal baseline. This approach was used in place of long-running live collection due to hardware constraints.
+| FAISS + SentenceTransformer | Semantic retrieval | all-MiniLM-L6-v2 embeddings |
+| Mistral / TinyLlama (Ollama) | SOC report generation | Local LLM via Ollama |
 
 ### LSTM Architecture
 ```
 Input (seq_len=3, features=24)
-  → LSTM(64) → LSTM(32)         Encoder
-  → RepeatVector(3)              Bottleneck
-  → LSTM(32) → LSTM(64)         Decoder
-  → TimeDistributed(Dense(24))  Output
+  → LSTM(64) → LSTM(32)              Encoder
+  → RepeatVector(3)                   Bottleneck
+  → LSTM(32) → LSTM(64)              Decoder
+  → TimeDistributed(Dense(24))       Output
 ```
+
+### MITRE ATT&CK Coverage
+
+| Attack Type | ATT&CK IDs |
+|---|---|
+| Brute Force | T1110, T1078 |
+| DDoS | T1498 |
+| Malware | T1204, T1059 |
+| Data Exfiltration | T1041, T1020 |
+| Phishing | T1566 |
+| Insider Threat | T1530, T1651 |
+| Reconnaissance | T1595, T1590 |
+| Low and Slow | T1029, T1562 |
 
 ---
 
 ## 🔧 Configuration
 
-Key settings in `detector/detection_engine.py`:
+**`detector/detection_engine.py`**
 
 | Variable | Default | Description |
 |---|---|---|
@@ -180,12 +257,45 @@ Key settings in `detector/detection_engine.py`:
 | `SEQ_LEN` | 3 | LSTM input sequence length |
 | `THRESHOLD_PATH` | `lstm_threshold.txt` | Pre-computed fixed MSE threshold |
 
+**`detector/collector.py`**
+
+| Variable | Default | Description |
+|---|---|---|
+| `COLLECTION_INTERVAL` | 5 | Seconds between telemetry collection cycles |
+| `MONITOR_PATH` | `C:/Users` | Directory to monitor for file access events |
+| `OUTPUT_FILE` | `advanced_system_logs.csv` | Raw telemetry output file |
+
+**`rag-system/api/server.js`**
+
+| Setting | Default | Description |
+|---|---|---|
+| `PORT` | 5000 | Express API server port |
+| Ollama model | `tinyllama` | Swap to `mistral` for better quality reports |
+| `num_predict` | 120 | Max tokens for LLM response |
+
 ---
 
 ## ⚠️ Important Notes
 
-- The LSTM is trained on **normal traffic only** — it learns to reconstruct normal patterns. Attacks produce high reconstruction error (MSE).
+- The LSTM is trained on **normal traffic only** — attacks produce high reconstruction error since the model cannot reconstruct anomalous patterns.
 - The anomaly threshold is computed at the **99th percentile** of normal training MSE and saved once — it never recalculates at runtime.
-- **AND logic** requires both models to flag a row before it's classified as an anomaly, reducing false positives.
-- The `scaler.pkl` and `lstm_weights.weights.h5` must come from the **same training run** — never mix files from different sessions.
-- LSTM weights are saved separately from the model architecture to avoid Keras version conflicts between Colab and local environments.
+- **AND logic** requires both Isolation Forest and LSTM to flag a row before it is classified as an anomaly, reducing false positives.
+- `scaler.pkl` and `lstm_weights.weights.h5` must come from the **same training run** — never mix files from different sessions.
+- `collector.py` requires admin/root privileges for packet sniffing via `pyshark`. Windows users need **Npcap** installed.
+- The RAG server calls `search_faiss.py` via Node.js `child_process` — ensure Python is on your system PATH.
+- `node_modules/` is excluded from the repo — run `npm install` inside `rag-system/` after cloning.
+
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Telemetry Collection | Python, psutil, pyshark, watchdog, win32evtlog |
+| Feature Engineering | Pandas, NumPy |
+| Anomaly Detection | Scikit-learn (Isolation Forest), TensorFlow/Keras (LSTM) |
+| Vector Search | FAISS, SentenceTransformers (all-MiniLM-L6-v2), faiss-node, @xenova/transformers |
+| RAG Backend | Node.js, Express, Axios |
+| LLM | Mistral / TinyLlama via Ollama (local, no API key needed) |
+| Knowledge Base | MITRE ATT&CK Enterprise v17.1 |
+| Dashboard | Streamlit, Plotly |

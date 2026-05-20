@@ -1,0 +1,53 @@
+# ==============================================
+# CipherTrace — .gitignore
+# ==============================================
+
+# ── Auto-generated detection outputs ──
+detector/predictions.csv
+detector/latest_prediction.txt
+
+# ── Node.js ──
+node_modules/
+rag-system/node_modules/
+rag-system/prompts/node_modules/
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+*.egg-info/
+dist/
+build/
+eggs/
+.eggs/
+
+# ── Virtual environments ──
+venv/
+env/
+.venv/
+ENV/
+
+# ── Environment variables / secrets ──
+.env
+*.env
+
+# ── Jupyter / Colab ──
+.ipynb_checkpoints/
+*.ipynb
+
+# ── OS files ──
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── IDE ──
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ── Logs ──
+*.log
+logs/
