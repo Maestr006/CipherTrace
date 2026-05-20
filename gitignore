@@ -1,0 +1,56 @@
+# ==============================================
+# CyberGuard AI — .gitignore
+# ==============================================
+
+# ── Trained model files (too large for git, regenerate via Colab) ──
+detector/isolation_forest.pkl
+detector/lstm_weights.weights.h5
+detector/scaler.pkl
+detector/lstm_threshold.txt
+
+# ── Auto-generated output files ──
+detector/predictions.csv
+detector/latest_prediction.txt
+
+# ── Data files (may contain sensitive network data) ──
+data/live_features.csv
+data/training_features.csv
+data/dataset.csv
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+*.egg-info/
+dist/
+build/
+eggs/
+.eggs/
+
+# ── Virtual environments ──
+venv/
+env/
+.venv/
+.env/
+ENV/
+
+# ── Jupyter / Colab ──
+.ipynb_checkpoints/
+*.ipynb
+
+# ── OS files ──
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── IDE ──
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ── Logs ──
+*.log
+logs/
